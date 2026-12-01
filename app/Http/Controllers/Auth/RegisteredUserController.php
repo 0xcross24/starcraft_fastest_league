@@ -6,12 +6,15 @@ use App\Http\Controllers\Controller;
 use App\Models\PlayerName;
 use App\Models\User;
 use App\Models\Season;
+use App\Notifications\NewUserRegistered;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Validation\Rules;
 use Illuminate\View\View;
 
@@ -63,6 +66,13 @@ class RegisteredUserController extends Controller
         });
 
         event(new Registered($user));
+
+        // Tell the owner. A mail failure must not break sign-up.
+        try {
+            Notification::send(User::where('role', 'owner')->get(), new NewUserRegistered($user, $request->ip()));
+        } catch (\Throwable $e) {
+            Log::warning('new user email to owner failed: ' . $e->getMessage());
+        }
 
         // Do not log in the user after registration. Redirect to login page instead.
         return redirect(route('login'));
