@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\PlayerName;
 use App\Models\Replay;
 use App\Models\Season;
 use App\Models\User;
@@ -27,9 +28,12 @@ class BatchReplayUploadTest extends TestCase
         parent::setUp();
         Storage::fake('public');
         $season = Season::create(['is_active' => 1]);
-        foreach (['A', 'B', 'C', 'D'] as $name) {
-            User::factory()->create(['player_name' => $name])->primaryPlayerName()->ensureStats($season);
-        }
+        // Registered before any of the test games (up to 48 hours old) were played
+        $this->travelTo(now()->subDays(3), function () use ($season) {
+            foreach (['A', 'B', 'C', 'D'] as $name) {
+                User::factory()->create(['player_name' => $name])->primaryPlayerName()->ensureStats($season);
+            }
+        });
         $this->uploader = User::factory()->create();
 
         $this->app->instance(ReplayParser::class, new class extends ReplayParser {
@@ -41,10 +45,10 @@ class BatchReplayUploadTest extends TestCase
     }
 
     /** A 2v2 replay file as screp would describe it; team 1 = A+B wins unless $winner = 2. */
-    private function replay(string $file, string $hoursAgo, int $winner = 1, string $map = 'OP SFL-', string $host = 'host'): UploadedFile
+    private function replay(string $file, string $hoursAgo, int $winner = 1, string $map = 'OP SFL-', string $host = 'host', string $fourth = 'D'): UploadedFile
     {
         $players = [];
-        foreach ([['A', 1], ['B', 1], ['C', 2], ['D', 2]] as $i => [$name, $team]) {
+        foreach ([['A', 1], ['B', 1], ['C', 2], [$fourth, 2]] as $i => [$name, $team]) {
             $players[] = ['ID' => $i, 'Name' => $name, 'Team' => $team, 'Race' => ['Name' => 'Zerg']];
         }
         $json = [
@@ -145,5 +149,37 @@ class BatchReplayUploadTest extends TestCase
 
         $this->actingAs($this->uploader)->post(route('upload.upload'), ['files' => [$this->replay('solo.rep', 1)]])
             ->assertSessionHas('error', 'Replay already exists.');
+    }
+
+    public function test_a_game_played_before_a_player_registered_does_not_count(): void
+    {
+        // E registers an hour after a game played two hours ago, then uploads it
+        $this->travelTo(now()->subHour(), fn() => User::factory()->create(['player_name' => 'E']));
+
+        $this->upload([$this->replay('before.rep', 2, fourth: 'E')])
+            ->assertSessionHas('error', 'Game was played before these players registered: E');
+
+        $this->assertSame(0, Replay::count());
+        $this->assertSame([], Storage::disk('public')->allFiles());
+    }
+
+    public function test_a_game_played_after_every_player_registered_counts(): void
+    {
+        $this->travelTo(now()->subHours(3), fn() => User::factory()->create(['player_name' => 'E']));
+
+        $this->upload([$this->replay('after.rep', 2, fourth: 'E')])
+            ->assertSessionHas('success', 'Upload successful!');
+        $this->assertSame(4, Replay::count());
+    }
+
+    public function test_a_name_added_to_an_older_account_after_the_game_still_counts(): void
+    {
+        // D's account is older than the game; the name was added after it
+        $d = User::where('player_name', 'D')->first();
+        $this->travelTo(now()->subHour(), fn() => PlayerName::addFor($d, 'Dee'));
+
+        $this->upload([$this->replay('alt.rep', 2, fourth: 'Dee')])
+            ->assertSessionHas('success', 'Upload successful!');
+        $this->assertSame(4, Replay::count());
     }
 }
