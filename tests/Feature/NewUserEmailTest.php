@@ -46,6 +46,16 @@ class NewUserEmailTest extends TestCase
         Notification::assertCount(1);
     }
 
+    public function test_created_time_is_shown_in_eastern_time(): void
+    {
+        $owner = User::factory()->owner()->create();
+        $winter = User::factory()->create(['created_at' => '2026-12-13 03:08:00']);
+        $summer = User::factory()->create(['created_at' => '2026-07-04 16:30:00']);
+
+        $this->assertContains('Created: Sat, Dec 12, 2026 10:08 PM EST', (new NewUserRegistered($winter))->toMail($owner)->introLines);
+        $this->assertContains('Created: Sat, Jul 4, 2026 12:30 PM EDT', (new NewUserRegistered($summer))->toMail($owner)->introLines);
+    }
+
     public function test_failed_registration_sends_nothing(): void
     {
         Notification::fake();
