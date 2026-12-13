@@ -261,6 +261,19 @@ class ReplayController extends Controller
             return ['ok' => false, 'error' => 'These names belong to the same account: ' . $sharedAccounts->flatten()->pluck('name')->implode(', ')];
         }
 
+        // A game counts only if every player's account existed when the game
+        // started: playing first and signing up afterwards to upload the game
+        // doesn't count. Names added later to an older account are fine.
+        $startTime = $playersData[0]['player']['StartTime'] ?? null;
+        $startedAt = $startTime ? strtotime($startTime) : false;
+        if ($startedAt !== false) {
+            $tooLate = $names->filter(fn($n) => $n->user->created_at->getTimestamp() > $startedAt);
+            if ($tooLate->isNotEmpty()) {
+                $cleanup();
+                return ['ok' => false, 'error' => 'Game was played before these players registered: ' . $tooLate->pluck('name')->implode(', ')];
+            }
+        }
+
         $nameFor = fn($replayName) => $names->first(fn($n) => strtolower($n->name) === strtolower($replayName));
 
         $winners = $losers = [];
